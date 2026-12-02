@@ -1,0 +1,135 @@
+import Foundation
+import SwiftUI
+import ActivityKit
+
+struct Track: Decodable, Identifiable {
+    let id: Int
+    let trackName: String
+    let artistName: String
+    let albumName: String
+    let duration: Double
+    let syncedLyrics: String?
+    var durationLabel: String { String(format: "%d:%02d", Int(duration) / 60, Int(duration) % 60) }
+}
+
+@MainActor
+final class LyricsModel: ObservableObject {
+    @Published var title = "It's My Turn"
+    @Published var artist = "Diana Ross"
+    @Published var results: [Track] = []
+    @Published var lines: [LyricLine] = []
+    @Published var lrc = ""
+    @Published var message = "Busque a faixa ou carregue a demonstração."
+    @Published var busy = false
+    @Published var running = false
+    @Published var position: Double = 0
+    @Published var compensation: Double = 0
+    @Published var activityOn = false
+    private var anchor: TimeInterval = 0
+    private var timer: Timer?
+    private var activity: Activity<LyricsAttributes>?
+    private var lastState: LyricsAttributes.ContentState?
+    private var retryAfter = Date.distantPast
+    private var activityStatus = "Pausada · controle manual"
+    var limit: Double { max(30, (lines.last?.time ?? 0) + 10) }
+    var index: Int { lines.lastIndex(where: { $0.time <= position + compensation }) ?? -1 }
+    var current: String { index >= 0 ? lines[index].text : "Aguardando primeira linha…" }
+    var next: String { lines.indices.contains(index + 1) ? lines[index + 1].text : "" }
+    var clock: String { String(format: "%02d:%02d", Int(position) / 60, Int(position) % 60) }
+    var content: LyricsAttributes.ContentState {
+        .init(current: String(current.prefix(300)), next: String(next.prefix(300)), status: activityStatus)
+    }
+    func search() async {
+        guard !busy else { return }
+        guard Date() >= retryAfter else { message = "Aguarde antes de repetir a busca."; return }
+        guard !title.trimmingCharacters(in: .whitespaces).isEmpty, !artist.trimmingCharacters(in: .whitespaces).isEmpty else { message = "Preencha música e artista."; return }
+        busy = true; results = []; message = "Buscando no LRCLIB…"
+        defer { busy = false }
+        var components = URLComponents(string: "https://lrclib.net/api/search")!
+        components.queryItems = [.init(name: "track_name", value: title), .init(name: "artist_name", value: artist)]
+        var request = URLRequest(url: components.url!)
+        request.timeoutInterval = 20
+        request.setValue("BaenaLetras/0.1 (local prototype)", forHTTPHeaderField: "Lrclib-Client")
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+            if http.statusCode == 429 || http.statusCode == 503 {
+                let delay = max(1, Double(http.value(forHTTPHeaderField: "Retry-After") ?? "60") ?? 60)
+                retryAfter = Date().addingTimeInterval(delay)
+                message = "Serviço ocupado. Aguarde \(Int(delay)) segundos."; return
+            }
+            guard http.statusCode == 200 else { message = "Falha na busca: HTTP \(http.statusCode)."; return }
+            results = try JSONDecoder().decode([Track].self, from: data).filter { !($0.syncedLyrics ?? "").isEmpty }
+            message = results.isEmpty ? "Sem letra sincronizada. Tente outra versão ou cole um LRC." : "Selecione pela duração da faixa no YouTube Music."
+        } catch { message = "Não foi possível buscar: \(error.localizedDescription)" }
+    }
+    func choose(_ track: Track) {
+        title = track.trackName; artist = track.artistName; lrc = track.syncedLyrics ?? ""
+        apply(); results = []
+    }
+    func apply() {
+        let parsed = LRC.parse(lrc)
+        guard !parsed.isEmpty else { message = "Use uma letra LRC com tempos [00:05.00]."; return }
+        pause(); endActivity(); lines = parsed; position = 0; compensation = 0
+        message = "Letra pronta. Inicie o áudio e a letra manualmente."
+    }
+    func demo() {
+        title = "Demonstração"; artist = "Sem áudio"
+        lrc = "[00:00.00]Vamos testar a sincronização\n[00:04.00]Esta é uma demonstração sem áudio\n[00:08.00]Ajuste o atraso no aplicativo\n[00:12.00]A letra usa um relógio manual\n[00:16.00]Fim do teste"
+        apply()
+    }
+    func toggle() {
+        guard !lines.isEmpty else { return }
+        if running { pause(); return }
+        if position >= limit { position = 0 }
+        anchor = ProcessInfo.processInfo.systemUptime - position
+        running = true; activityStatus = "Sincronização manual"
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.tick() }
+        }
+        publish()
+    }
+    private func tick() {
+        guard running else { return }
+        position = min(limit, max(0, ProcessInfo.processInfo.systemUptime - anchor))
+        if position >= limit { pause() } else { publish() }
+    }
+    func pause() {
+        if running { position = min(limit, max(0, ProcessInfo.processInfo.systemUptime - anchor)) }
+        timer?.invalidate(); timer = nil; running = false
+        activityStatus = "Pausada · controle manual"; publish()
+    }
+    func pauseForBackground() {
+        pause()
+        activityStatus = "Teste pausado · volte ao app"
+        message = "O teste pausa em segundo plano. A atualização contínua no CarPlay ainda precisa de outra solução."
+        publish()
+    }
+    func seek(_ value: Double) {
+        position = max(0, min(limit, value)); anchor = ProcessInfo.processInfo.systemUptime - position; publish()
+    }
+    func publish() {
+        guard let activity, content != lastState else { return }
+        let snapshot = content
+        lastState = snapshot
+        Task { await activity.update(ActivityContent(state: snapshot, staleDate: Date().addingTimeInterval(30))) }
+    }
+    func startActivity() {
+        guard !lines.isEmpty else { message = "Carregue uma letra primeiro."; return }
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else { message = "Atividades ao Vivo estão desativadas nos Ajustes do iPhone."; return }
+        if activity != nil { publish(); return }
+        do {
+            for old in Activity<LyricsAttributes>.activities { Task { await old.end(nil, dismissalPolicy: .immediate) } }
+            let snapshot = content
+            activity = try Activity.request(attributes: LyricsAttributes(song: title, artist: artist), content: ActivityContent(state: snapshot, staleDate: Date().addingTimeInterval(30)), pushType: nil)
+            lastState = snapshot; activityOn = true
+            message = "Atividade iniciada. Verifique a tela bloqueada e o CarPlay com o carro parado."
+        } catch { message = "Falha ao iniciar atividade: \(error.localizedDescription)" }
+    }
+    func endActivity() {
+        let existing = activity
+        activity = nil; lastState = nil; activityOn = false
+        if let existing { Task { await existing.end(nil, dismissalPolicy: .immediate) } }
+    }
+}
