@@ -5,12 +5,9 @@ import ActivityKit
 struct LyricsLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: LyricsAttributes.self) { context in
-            VStack(alignment: .leading, spacing: 8) {
-                Text(context.attributes.song).font(.caption.bold()).foregroundStyle(.mint).lineLimit(1)
-                Text(context.state.current).font(.headline).lineLimit(3)
-                Text(context.state.next).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                Text(context.state.status).font(.caption2).foregroundStyle(.secondary)
-            }.padding().activityBackgroundTint(.black).activitySystemActionForegroundColor(.white)
+            LyricsActivityView(context: context)
+                .activityBackgroundTint(.black)
+                .activitySystemActionForegroundColor(.white)
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.center) {
@@ -24,6 +21,42 @@ struct LyricsLiveActivity: Widget {
               compactTrailing: { Text("LRC").font(.caption2) }
               minimal: { Image(systemName: "music.note") }
         }
+        .supplementalActivityFamilies([.small, .medium])
+    }
+}
+
+struct LyricsActivityView: View {
+    @Environment(\.activityFamily) private var family
+    let context: ActivityViewContext<LyricsAttributes>
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: family == .small ? 4 : 8) {
+            Text(context.attributes.song)
+                .font(.caption.bold())
+                .foregroundStyle(.mint)
+                .lineLimit(1)
+            Text(context.state.current)
+                .font(family == .small ? .subheadline.bold() : .headline)
+                .lineLimit(family == .small ? 2 : 3)
+                .minimumScaleFactor(0.8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if family != .small {
+                Text(context.state.next)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                Text(context.state.status)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            } else if context.state.status != "Sincronização manual" {
+                Text(context.state.status)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .padding(family == .small ? 8 : 16)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
