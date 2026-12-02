@@ -27,3 +27,38 @@ workflows:
           xcodebuild -project BaenaLetras.xcodeproj -scheme BaenaLetras -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
     artifacts:
       - build/Build/Products/Debug-iphonesimulator/*.app
+
+  ios-iphone:
+    name: Baena Letras - IPA para teste no iPhone
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    environment:
+      xcode: latest
+    scripts:
+      - name: Preparar projeto nativo
+        script: |
+          set -euo pipefail
+          if ! command -v xcodegen >/dev/null; then brew install xcodegen; fi
+          xcodegen generate --spec project.yml
+      - name: Testar parser de letras
+        script: |
+          set -euo pipefail
+          swiftc Shared/LRC.swift Tests/main.swift -o /tmp/baena-parser-tests
+          /tmp/baena-parser-tests
+      - name: Compilar para iPhone sem assinatura
+        script: |
+          set -euo pipefail
+          xcodebuild -project BaenaLetras.xcodeproj -scheme BaenaLetras -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build-iphone CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+      - name: Empacotar aplicativo e extensao
+        script: |
+          set -euo pipefail
+          APP_PATH="$CM_BUILD_DIR/build-iphone/Build/Products/Release-iphoneos/BaenaLetras.app"
+          test -f "$APP_PATH/BaenaLetras"
+          test -d "$APP_PATH/PlugIns/BaenaLyricsWidget.appex"
+          file "$APP_PATH/BaenaLetras"
+          mkdir -p "$CM_BUILD_DIR/ipa-stage/Payload" "$CM_BUILD_DIR/artifacts"
+          ditto "$APP_PATH" "$CM_BUILD_DIR/ipa-stage/Payload/BaenaLetras.app"
+          cd "$CM_BUILD_DIR/ipa-stage"
+          ditto -c -k --keepParent Payload "$CM_BUILD_DIR/artifacts/BaenaLetras-iphone-sem-assinatura.ipa"
+    artifacts:
+      - artifacts/*.ipa
