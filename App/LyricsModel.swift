@@ -34,6 +34,11 @@ final class LyricsModel: ObservableObject {
         }
     }
     @Published var activityOn = false
+    @Published var backgroundMessage = "Experimental desativado. Atualizações com tela bloqueada não garantidas."
+    private let backgroundExperiment = LyricsBackgroundExperiment()
+    private var experimentStarted: TimeInterval?
+    private var experimentFirstLine = 0
+    private var experimentLimit: TimeInterval = 0
     private var anchor: TimeInterval = 0
     private var timer: Timer?
     private var activity: Activity<LyricsAttributes>?
@@ -41,6 +46,11 @@ final class LyricsModel: ObservableObject {
     private var retryAfter = Date.distantPast
     private var activityStatus = "Pausada · controle manual"
     init() {
+        backgroundExperiment.onState = { [weak self] text in self?.backgroundMessage = text }
+        backgroundExperiment.onStop = { [weak self] in
+            self?.pause()
+            self?.experimentStarted = nil
+        }
         let defaults = UserDefaults.standard
         keepScreenAwake = defaults.object(forKey: "baena.keepScreenAwake") as? Bool ?? true
         if let text = defaults.string(forKey: "baena.lrc"), !LRC.parse(text).isEmpty {
@@ -51,6 +61,21 @@ final class LyricsModel: ObservableObject {
             compensation = min(10, max(-10, defaults.double(forKey: "baena.compensation")))
             message = "Última letra restaurada. Inicie a música e a letra manualmente."
         }
+    }
+    func startBackgroundExperiment() {
+        guard running, activityOn else {
+            backgroundMessage = "Inicie a letra e a Atividade ao Vivo primeiro."; return
+        }
+        if backgroundExperiment.active { return }
+        experimentStarted = ProcessInfo.processInfo.systemUptime
+        experimentFirstLine = max(0, index + 1)
+        experimentLimit = min(limit, position + 300)
+        backgroundExperiment.begin()
+    }
+    func stopBackgroundExperiment() {
+        backgroundExperiment.finish(success: false)
+        experimentStarted = nil
+        backgroundMessage = "Experimento encerrado. Modo normal ativo."
     }
     private func saveTrack() {
         let defaults = UserDefaults.standard
@@ -125,14 +150,37 @@ final class LyricsModel: ObservableObject {
     private func tick() {
         guard running else { return }
         position = min(limit, max(0, ProcessInfo.processInfo.systemUptime - anchor))
+        if let started = experimentStarted {
+            if backgroundExperiment.active {
+                let count = max(0, index + 1 - experimentFirstLine)
+                let total = max(1, lines.filter { $0.time >= 0 && $0.time <= experimentLimit + compensation }.count - experimentFirstLine)
+                backgroundExperiment.report(delivered: count, total: total)
+                if ProcessInfo.processInfo.systemUptime - started >= 300 || position >= limit {
+                    backgroundExperiment.finish(success: true)
+                    experimentStarted = nil
+                    backgroundMessage = "Teste concluído: fim da faixa ou limite de 5 minutos."
+                    if UIApplication.shared.applicationState == .background { pause(); return }
+                }
+            }
+        }
         if position >= limit { pause() } else { publish() }
     }
     func pause() {
+        if experimentStarted != nil {
+            backgroundExperiment.finish(success: false)
+            experimentStarted = nil
+            backgroundMessage = "Teste encerrado ao pausar."
+        }
         if running { position = min(limit, max(0, ProcessInfo.processInfo.systemUptime - anchor)) }
         timer?.invalidate(); timer = nil; running = false; updateIdleTimer()
         activityStatus = "Pausada · controle manual"; publish()
     }
     func pauseForBackground() {
+        if backgroundExperiment.active && running {
+            activityStatus = "Teste experimental em segundo plano"
+            publish()
+            return
+        }
         pause()
         activityStatus = "Teste pausado · volte ao app"
         message = "Teste pausado ao deixar o app. Volte e toque em Iniciar letra; ajuste o tempo se o áudio continuou."

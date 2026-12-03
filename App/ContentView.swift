@@ -8,7 +8,7 @@ struct ContentView: View {
             ScrollView {
                 VStack(spacing: 20) {
                     if !clean {
-                        Text("Versão 0.2 · sincronização manual").font(.caption).foregroundStyle(.mint)
+                        Text("Versão 0.3 experimental · sincronização manual").font(.caption).foregroundStyle(.mint)
                         TextField("Música", text: $model.title).textFieldStyle(.roundedBorder)
                         TextField("Artista", text: $model.artist).textFieldStyle(.roundedBorder)
                         Button(model.busy ? "Buscando…" : "Buscar letra no LRCLIB") { Task { await model.search() } }
@@ -44,7 +44,14 @@ struct ContentView: View {
                         Text("Positivo adianta; negativo atrasa. Pause também no YouTube Music.").font(.caption).foregroundStyle(.secondary)
                         Button("Iniciar Atividade ao Vivo / testar CarPlay") { model.startActivity() }.buttonStyle(.bordered)
                         if model.activityOn { Button("Encerrar atividade") { model.endActivity() } }
-                        Text("Este teste pausa ao deixar o app. Não acompanha pausas ou trocas no YouTube Music. Exibição e atualização no CarPlay ainda não validadas.").font(.caption).foregroundStyle(.orange)
+                        DisclosureGroup("Teste experimental com tela bloqueada") {
+                            Text("Teste opcional de uma faixa, até 5 minutos. O iOS pode recusar ou interromper. Não acompanha o YouTube Music automaticamente e não garante execução contínua.")
+                                .font(.caption).foregroundStyle(.orange)
+                            Text(model.backgroundMessage).font(.caption)
+                            Button("Solicitar teste em segundo plano") { model.startBackgroundExperiment() }
+                            Button("Encerrar experimento") { model.stopBackgroundExperiment() }
+                        }
+                        Text("No modo normal, este teste pausa ao deixar o app. Não acompanha pausas ou trocas no YouTube Music. Exibição e atualização no CarPlay ainda não validadas.").font(.caption).foregroundStyle(.orange)
                         DisclosureGroup("Colar letra LRC") {
                             TextEditor(text: $model.lrc).frame(height: 160).font(.system(.caption, design: .monospaced))
                             Button("Aplicar letra") { model.apply() }
