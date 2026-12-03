@@ -35,7 +35,7 @@ final class LyricsModel: ObservableObject {
     }
     @Published var activityOn = false
     @Published var backgroundMessage = "Experimental desativado. Atualizações com tela bloqueada não garantidas."
-    private let backgroundExperiment = LyricsBackgroundExperiment()
+    private let backgroundExperiment = LyricsBackgroundExperiment.shared
     private var experimentStarted: TimeInterval?
     private var experimentFirstLine = 0
     private var experimentLimit: TimeInterval = 0

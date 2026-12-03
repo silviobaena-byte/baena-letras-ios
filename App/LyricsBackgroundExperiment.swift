@@ -5,6 +5,7 @@ import BackgroundTasks
 // The OS may refuse or terminate it. No audio/background keep-alive tricks.
 @MainActor
 final class LyricsBackgroundExperiment {
+    static let shared = LyricsBackgroundExperiment()
     private var task: BGContinuedProcessingTask?
     private var pending = false
     private var registered = false
@@ -13,18 +14,38 @@ final class LyricsBackgroundExperiment {
     var onState: ((String) -> Void)?
     var onStop: (() -> Void)?
     var active: Bool { task != nil }
-    private let identifier = "com.baena.prototype.BaenaLetras.lyricsExperiment"
+    private var identifier = ""
+    private var attemptedRegistration = false
+    private var diagnostic = ""
 
-    init() {
-        registered = BGTaskScheduler.shared.register(forTaskWithIdentifier: identifier, using: .main) { [weak self] received in
+    private init() {}
+
+    private func registerIfNeeded() {
+        guard !attemptedRegistration else { return }
+        attemptedRegistration = true
+        let bundle = Bundle.main.bundleIdentifier ?? "desconhecido"
+        let allowed = Bundle.main.object(forInfoDictionaryKey: "BGTaskSchedulerPermittedIdentifiers") as? [String] ?? []
+        let chosen = allowed.first(where: { $0.hasPrefix(bundle + ".") }) ?? allowed.first
+        guard let chosen, !chosen.isEmpty else {
+            diagnostic = "Sem identificadores permitidos no aplicativo instalado. Bundle: \(bundle)."
+            return
+        }
+        // For a wildcard declaration use a concrete job suffix at registration/submission.
+        identifier = chosen.hasSuffix(".*") ? String(chosen.dropLast()) + "session" : chosen
+        registered = BGTaskScheduler.shared.register(forTaskWithIdentifier: identifier, using: .main) { received in
             guard let continued = received as? BGContinuedProcessingTask else {
                 received.setTaskCompleted(success: false); return
             }
-            Task { @MainActor in self?.accepted(continued) }
+            Task { @MainActor in LyricsBackgroundExperiment.shared.accepted(continued) }
         }
+        diagnostic = "Bundle: \(bundle) | Tarefa: \(identifier) | Permitidos: \(allowed.joined(separator: ", "))"
     }
     func begin() {
-        guard registered else { onState?("Registro recusado pelo iOS."); return }
+        registerIfNeeded()
+        guard registered else {
+            onState?("Registro recusado. " + diagnostic)
+            return
+        }
         guard task == nil && !pending else { return }
         generation += 1
         pending = true
@@ -42,7 +63,8 @@ final class LyricsBackgroundExperiment {
             }
         } catch {
             pending = false
-            onState?("iOS recusou o teste: \(error.localizedDescription)")
+            let ns = error as NSError
+            onState?("iOS recusou a solicitação: \(ns.domain) código \(ns.code). \(error.localizedDescription). " + diagnostic)
         }
     }
     private func accepted(_ received: BGContinuedProcessingTask) {
