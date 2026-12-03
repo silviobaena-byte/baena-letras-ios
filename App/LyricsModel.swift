@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 import ActivityKit
+import UIKit
 
 struct Track: Decodable, Identifiable {
     let id: Int
@@ -23,7 +24,15 @@ final class LyricsModel: ObservableObject {
     @Published var busy = false
     @Published var running = false
     @Published var position: Double = 0
-    @Published var compensation: Double = 0
+    @Published var compensation: Double = 0 {
+        didSet { UserDefaults.standard.set(compensation, forKey: "baena.compensation") }
+    }
+    @Published var keepScreenAwake = true {
+        didSet {
+            UserDefaults.standard.set(keepScreenAwake, forKey: "baena.keepScreenAwake")
+            updateIdleTimer()
+        }
+    }
     @Published var activityOn = false
     private var anchor: TimeInterval = 0
     private var timer: Timer?
@@ -31,6 +40,28 @@ final class LyricsModel: ObservableObject {
     private var lastState: LyricsAttributes.ContentState?
     private var retryAfter = Date.distantPast
     private var activityStatus = "Pausada · controle manual"
+    init() {
+        let defaults = UserDefaults.standard
+        keepScreenAwake = defaults.object(forKey: "baena.keepScreenAwake") as? Bool ?? true
+        if let text = defaults.string(forKey: "baena.lrc"), !LRC.parse(text).isEmpty {
+            lrc = text
+            title = defaults.string(forKey: "baena.title") ?? title
+            artist = defaults.string(forKey: "baena.artist") ?? artist
+            lines = LRC.parse(text)
+            compensation = min(10, max(-10, defaults.double(forKey: "baena.compensation")))
+            message = "Última letra restaurada. Inicie a música e a letra manualmente."
+        }
+    }
+    private func saveTrack() {
+        let defaults = UserDefaults.standard
+        defaults.set(lrc, forKey: "baena.lrc")
+        defaults.set(title, forKey: "baena.title")
+        defaults.set(artist, forKey: "baena.artist")
+    }
+    private func updateIdleTimer() {
+        UIApplication.shared.isIdleTimerDisabled = running && keepScreenAwake
+    }
+    func returnToForeground() { updateIdleTimer() }
     var limit: Double { max(30, (lines.last?.time ?? 0) + 10) }
     var index: Int { lines.lastIndex(where: { $0.time <= position + compensation }) ?? -1 }
     var current: String { index >= 0 ? lines[index].text : "Aguardando primeira linha…" }
@@ -71,6 +102,7 @@ final class LyricsModel: ObservableObject {
         let parsed = LRC.parse(lrc)
         guard !parsed.isEmpty else { message = "Use uma letra LRC com tempos [00:05.00]."; return }
         pause(); endActivity(); lines = parsed; position = 0; compensation = 0
+        saveTrack()
         message = "Letra pronta. Inicie o áudio e a letra manualmente."
     }
     func demo() {
@@ -83,7 +115,7 @@ final class LyricsModel: ObservableObject {
         if running { pause(); return }
         if position >= limit { position = 0 }
         anchor = ProcessInfo.processInfo.systemUptime - position
-        running = true; activityStatus = "Sincronização manual"
+        running = true; updateIdleTimer(); activityStatus = "Sincronização manual"
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
@@ -97,13 +129,13 @@ final class LyricsModel: ObservableObject {
     }
     func pause() {
         if running { position = min(limit, max(0, ProcessInfo.processInfo.systemUptime - anchor)) }
-        timer?.invalidate(); timer = nil; running = false
+        timer?.invalidate(); timer = nil; running = false; updateIdleTimer()
         activityStatus = "Pausada · controle manual"; publish()
     }
     func pauseForBackground() {
         pause()
         activityStatus = "Teste pausado · volte ao app"
-        message = "O teste pausa em segundo plano. A atualização contínua no CarPlay ainda precisa de outra solução."
+        message = "Teste pausado ao deixar o app. Volte e toque em Iniciar letra; ajuste o tempo se o áudio continuou."
         publish()
     }
     func seek(_ value: Double) {

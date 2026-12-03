@@ -8,7 +8,7 @@ struct ContentView: View {
             ScrollView {
                 VStack(spacing: 20) {
                     if !clean {
-                        Text("Protótipo nativo · sincronização manual").font(.caption).foregroundStyle(.mint)
+                        Text("Versão 0.2 · sincronização manual").font(.caption).foregroundStyle(.mint)
                         TextField("Música", text: $model.title).textFieldStyle(.roundedBorder)
                         TextField("Artista", text: $model.artist).textFieldStyle(.roundedBorder)
                         Button(model.busy ? "Buscando…" : "Buscar letra no LRCLIB") { Task { await model.search() } }
@@ -38,6 +38,9 @@ struct ContentView: View {
                     Text("Compensação: \(model.compensation, specifier: "%.1f") s")
                     Slider(value: $model.compensation, in: -10...10, step: 0.1).onChange(of: model.compensation) { _, _ in model.publish() }
                     if !clean {
+                        Toggle("Manter tela acesa durante a letra", isOn: $model.keepScreenAwake)
+                        Text("Impede o bloqueio automático enquanto a letra avança. O botão lateral ainda bloqueia e pausa o teste.")
+                            .font(.caption).foregroundStyle(.secondary)
                         Text("Positivo adianta; negativo atrasa. Pause também no YouTube Music.").font(.caption).foregroundStyle(.secondary)
                         Button("Iniciar Atividade ao Vivo / testar CarPlay") { model.startActivity() }.buttonStyle(.bordered)
                         if model.activityOn { Button("Encerrar atividade") { model.endActivity() } }

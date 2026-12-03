@@ -10,6 +10,7 @@ struct BaenaApp: App {
                 .preferredColorScheme(.dark)
                 .onChange(of: phase) { _, phase in
                     if phase == .background { model.pauseForBackground() }
+                    if phase == .active { model.returnToForeground() }
                 }
         }
     }
