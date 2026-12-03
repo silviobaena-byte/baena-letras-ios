@@ -8,7 +8,7 @@ struct ContentView: View {
             ScrollView {
                 VStack(spacing: 20) {
                     if !clean {
-                        Text("Versão 0.3.1 experimental · sincronização manual").font(.caption).foregroundStyle(.mint)
+                        Text("Versão 0.4 · entrada por Atalhos · sincronização manual").font(.caption).foregroundStyle(.mint)
                         TextField("Música", text: $model.title).textFieldStyle(.roundedBorder)
                         TextField("Artista", text: $model.artist).textFieldStyle(.roundedBorder)
                         Button(model.busy ? "Buscando…" : "Buscar letra no LRCLIB") { Task { await model.search() } }
@@ -51,7 +51,7 @@ struct ContentView: View {
                             Button("Solicitar teste em segundo plano") { model.startBackgroundExperiment() }
                             Button("Encerrar experimento") { model.stopBackgroundExperiment() }
                         }
-                        Text("No modo normal, este teste pausa ao deixar o app. Não acompanha pausas ou trocas no YouTube Music. Exibição e atualização no CarPlay ainda não validadas.").font(.caption).foregroundStyle(.orange)
+                        Text("No modo normal, este teste pausa ao deixar o app. Não acompanha pausas ou trocas no YouTube Music. CarPlay testado neste aparelho; o experimento pode ser interrompido pelo iOS.").font(.caption).foregroundStyle(.orange)
                         DisclosureGroup("Colar letra LRC") {
                             TextEditor(text: $model.lrc).frame(height: 160).font(.system(.caption, design: .monospaced))
                             Button("Aplicar letra") { model.apply() }

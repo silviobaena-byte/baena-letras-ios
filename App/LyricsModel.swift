@@ -62,6 +62,19 @@ final class LyricsModel: ObservableObject {
             message = "Última letra restaurada. Inicie a música e a letra manualmente."
         }
     }
+    func receiveShortcutURL(_ url: URL) async {
+        guard url.scheme?.lowercased() == "baenaletras", url.host?.lowercased() == "recognize" else { return }
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return }
+        let incomingTitle = (components.queryItems?.first(where: { $0.name == "title" })?.value ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let incomingArtist = (components.queryItems?.first(where: { $0.name == "artist" })?.value ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !incomingTitle.isEmpty, !incomingArtist.isEmpty, incomingTitle.count <= 300, incomingArtist.count <= 300 else {
+            message = "O atalho deve enviar título e artista. Confira as variáveis na URL."; return
+        }
+        guard !busy else { message = "Já existe uma busca em andamento. Aguarde e tente novamente."; return }
+        pause(); endActivity(); lines = []; lrc = ""; position = 0
+        title = incomingTitle; artist = incomingArtist
+        await search()
+    }
     func startBackgroundExperiment() {
         guard running, activityOn else {
             backgroundMessage = "Inicie a letra e a Atividade ao Vivo primeiro."; return
