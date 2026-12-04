@@ -8,7 +8,7 @@ struct ContentView: View {
             ScrollView {
                 VStack(spacing: 20) {
                     if !clean {
-                        Text("Versão 0.5 · início simplificado · sincronização manual").font(.caption).foregroundStyle(.mint)
+                        Text("Versão 0.6 · entrada pelo atalho · sincronização manual").font(.caption).foregroundStyle(.mint)
                         TextField("Música", text: $model.title).textFieldStyle(.roundedBorder)
                         TextField("Artista", text: $model.artist).textFieldStyle(.roundedBorder)
                         Button(model.busy ? "Buscando…" : "Buscar letra no LRCLIB") { Task { await model.search() } }
@@ -45,6 +45,9 @@ struct ContentView: View {
                     Text("Compensação: \(model.compensation, specifier: "%.1f") s")
                     Slider(value: $model.compensation, in: -10...10, step: 0.1).onChange(of: model.compensation) { _, _ in model.publish() }
                     if !clean {
+                        Toggle("Iniciar CarPlay ao receber do atalho", isOn: $model.autoStartFromShortcut)
+                        Text("Com a opção ligada, a letra salva começa ao chegar pelo atalho. Em uma busca nova, começa após escolher a gravação. O relógio parte de zero; ajuste ao ponto da música no YouTube Music.")
+                            .font(.caption).foregroundStyle(.secondary)
                         Toggle("Manter tela acesa durante a letra", isOn: $model.keepScreenAwake)
                         Text("Impede o bloqueio automático enquanto a letra avança. Para bloquear, aguarde o aviso de segundo plano aceito pelo iOS.")
                             .font(.caption).foregroundStyle(.secondary)

@@ -39,6 +39,13 @@ final class LyricsModel: ObservableObject {
             updateIdleTimer()
         }
     }
+    @Published var autoStartFromShortcut = false {
+        didSet {
+            UserDefaults.standard.set(autoStartFromShortcut, forKey: "baena.autoStartFromShortcut")
+            if !autoStartFromShortcut { pendingShortcutStart = false }
+        }
+    }
+    private var pendingShortcutStart = false
     @Published var activityOn = false
     @Published var backgroundMessage = "Experimental desativado. Atualizações com tela bloqueada não garantidas."
     private let backgroundExperiment = LyricsBackgroundExperiment.shared
@@ -67,6 +74,7 @@ final class LyricsModel: ObservableObject {
            let stored = try? JSONDecoder().decode(SavedLyricsLibrary.self, from: data) {
             savedLibrary = stored
         }
+        autoStartFromShortcut = defaults.bool(forKey: "baena.autoStartFromShortcut")
         keepScreenAwake = defaults.object(forKey: "baena.keepScreenAwake") as? Bool ?? true
         if let text = defaults.string(forKey: "baena.lrc"), !LRC.parse(text).isEmpty {
             lrc = text
@@ -85,13 +93,21 @@ final class LyricsModel: ObservableObject {
         guard let saved = savedLibrary.find(title: requestedTitle, artist: requestedArtist), !LRC.parse(saved.lrc).isEmpty else { return false }
         savedSelectionID = nil
         title = saved.title; artist = saved.artist; lrc = saved.lrc
+        let shouldStart = pendingShortcutStart
         apply()
+        pendingShortcutStart = shouldStart
         compensation = saved.compensation
         savedSelectionID = saved.id
         usingSavedVersion = true
         results = []
         message = "Versão escolhida anteriormente restaurada. Inicie CarPlay quando ajustar o áudio."
+        finishShortcutSelection()
         return true
+    }
+    private func finishShortcutSelection() {
+        guard pendingShortcutStart else { return }
+        pendingShortcutStart = false
+        if autoStartFromShortcut { startCarPlay() }
     }
     func chooseAnotherVersion() async {
         guard !busy else { return }
@@ -123,7 +139,7 @@ final class LyricsModel: ObservableObject {
         pause(); endActivity(); lines = []; lrc = ""; position = 0
         savedSelectionID = nil; usingSavedVersion = false
         title = incomingTitle; artist = incomingArtist
-        await search()
+        await search(fromShortcut: true)
     }
     func startBackgroundExperiment() {
         guard running, activityOn else {
@@ -158,20 +174,24 @@ final class LyricsModel: ObservableObject {
     var content: LyricsAttributes.ContentState {
         .init(current: String(current.prefix(300)), next: String(next.prefix(300)), status: activityStatus)
     }
-    func search(useSaved: Bool = true) async {
+    func search(useSaved: Bool = true, fromShortcut: Bool = false) async {
         guard !busy else { return }
+        pendingShortcutStart = fromShortcut && autoStartFromShortcut
         requestedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         requestedArtist = artist.trimmingCharacters(in: .whitespacesAndNewlines)
         if useSaved && restoreSaved(title: requestedTitle, artist: requestedArtist) { return }
-        guard Date() >= retryAfter else { message = "Aguarde antes de repetir a busca."; return }
-        guard !title.trimmingCharacters(in: .whitespaces).isEmpty, !artist.trimmingCharacters(in: .whitespaces).isEmpty else { message = "Preencha música e artista."; return }
+        guard Date() >= retryAfter else { pendingShortcutStart = false; message = "Aguarde antes de repetir a busca."; return }
+        guard !title.trimmingCharacters(in: .whitespaces).isEmpty, !artist.trimmingCharacters(in: .whitespaces).isEmpty else { pendingShortcutStart = false; message = "Preencha música e artista."; return }
         busy = true; results = []; message = "Buscando no LRCLIB…"
-        defer { busy = false }
+        defer {
+            busy = false
+            if results.isEmpty { pendingShortcutStart = false }
+        }
         var components = URLComponents(string: "https://lrclib.net/api/search")!
         components.queryItems = [.init(name: "track_name", value: title), .init(name: "artist_name", value: artist)]
         var request = URLRequest(url: components.url!)
         request.timeoutInterval = 20
-        request.setValue("BaenaLetras/0.1 (local prototype)", forHTTPHeaderField: "Lrclib-Client")
+        request.setValue("BaenaLetras/0.6 (local prototype)", forHTTPHeaderField: "Lrclib-Client")
         do {
             let (data, response) = try await URLSession.shared.data(for: request)
             guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
@@ -186,11 +206,19 @@ final class LyricsModel: ObservableObject {
         } catch { message = "Não foi possível buscar: \(error.localizedDescription)" }
     }
     func choose(_ track: Track) {
+        guard !LRC.parse(track.syncedLyrics ?? "").isEmpty else {
+            pendingShortcutStart = false
+            message = "Esta versão não tem tempos válidos. Escolha outra gravação."
+            return
+        }
         let lookupTitle = requestedTitle.isEmpty ? track.trackName : requestedTitle
         let lookupArtist = requestedArtist.isEmpty ? track.artistName : requestedArtist
         savedSelectionID = nil
         title = track.trackName; artist = track.artistName; lrc = track.syncedLyrics ?? ""
+        let shouldStart = pendingShortcutStart
         apply(); results = []
+        pendingShortcutStart = shouldStart
+        defer { finishShortcutSelection() }
         guard !lines.isEmpty, (track.syncedLyrics?.utf8.count ?? 0) <= 200_000 else { return }
         let key = SavedLyricsLibrary.key(title: lookupTitle, artist: lookupArtist)
         savedLibrary.remember(SavedLyric(id: key, title: title, artist: artist, album: track.albumName,
@@ -198,6 +226,7 @@ final class LyricsModel: ObservableObject {
         savedSelectionID = key; usingSavedVersion = true; persistLibrary()
     }
     func apply() {
+        pendingShortcutStart = false
         let parsed = LRC.parse(lrc)
         guard !parsed.isEmpty else { message = "Use uma letra LRC com tempos [00:05.00]."; return }
         savedSelectionID = nil; usingSavedVersion = false
