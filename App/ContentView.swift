@@ -8,11 +8,15 @@ struct ContentView: View {
             ScrollView {
                 VStack(spacing: 20) {
                     if !clean {
-                        Text("Versão 0.4 · entrada por Atalhos · sincronização manual").font(.caption).foregroundStyle(.mint)
+                        Text("Versão 0.5 · início simplificado · sincronização manual").font(.caption).foregroundStyle(.mint)
                         TextField("Música", text: $model.title).textFieldStyle(.roundedBorder)
                         TextField("Artista", text: $model.artist).textFieldStyle(.roundedBorder)
                         Button(model.busy ? "Buscando…" : "Buscar letra no LRCLIB") { Task { await model.search() } }
                             .buttonStyle(.borderedProminent).disabled(model.busy)
+                        if model.usingSavedVersion {
+                            Button("Escolher outra versão da letra") { Task { await model.chooseAnotherVersion() } }
+                                .buttonStyle(.bordered)
+                        }
                         ForEach(model.results) { track in
                             Button { model.choose(track) } label: {
                                 VStack(alignment: .leading) {
@@ -31,15 +35,18 @@ struct ContentView: View {
                     Text(model.clock).monospacedDigit()
                     HStack {
                         Button("−5 s") { model.seek(model.position - 5) }
-                        Button(model.running ? "Pausar" : "Iniciar letra") { model.toggle() }.buttonStyle(.borderedProminent).disabled(model.lines.isEmpty)
+                        Button(model.running ? "Pausar" : "Iniciar CarPlay") {
+                            if model.running { model.pause() } else { model.startCarPlay() }
+                        }.buttonStyle(.borderedProminent).disabled(model.lines.isEmpty)
                         Button("+5 s") { model.seek(model.position + 5) }
                     }.buttonStyle(.bordered)
+                    Text(model.backgroundMessage).font(.caption).foregroundStyle(.secondary)
                     Slider(value: Binding(get: { model.position }, set: { model.seek($0) }), in: 0...model.limit)
                     Text("Compensação: \(model.compensation, specifier: "%.1f") s")
                     Slider(value: $model.compensation, in: -10...10, step: 0.1).onChange(of: model.compensation) { _, _ in model.publish() }
                     if !clean {
                         Toggle("Manter tela acesa durante a letra", isOn: $model.keepScreenAwake)
-                        Text("Impede o bloqueio automático enquanto a letra avança. O botão lateral ainda bloqueia e pausa o teste.")
+                        Text("Impede o bloqueio automático enquanto a letra avança. Para bloquear, aguarde o aviso de segundo plano aceito pelo iOS.")
                             .font(.caption).foregroundStyle(.secondary)
                         Text("Positivo adianta; negativo atrasa. Pause também no YouTube Music.").font(.caption).foregroundStyle(.secondary)
                         Button("Iniciar Atividade ao Vivo / testar CarPlay") { model.startActivity() }.buttonStyle(.bordered)

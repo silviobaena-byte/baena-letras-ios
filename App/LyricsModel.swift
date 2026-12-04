@@ -25,7 +25,13 @@ final class LyricsModel: ObservableObject {
     @Published var running = false
     @Published var position: Double = 0
     @Published var compensation: Double = 0 {
-        didSet { UserDefaults.standard.set(compensation, forKey: "baena.compensation") }
+        didSet {
+            UserDefaults.standard.set(compensation, forKey: "baena.compensation")
+            if let id = savedSelectionID {
+                savedLibrary.setCompensation(id: id, value: compensation)
+                persistLibrary()
+            }
+        }
     }
     @Published var keepScreenAwake = true {
         didSet {
@@ -39,6 +45,11 @@ final class LyricsModel: ObservableObject {
     private var experimentStarted: TimeInterval?
     private var experimentFirstLine = 0
     private var experimentLimit: TimeInterval = 0
+    @Published var usingSavedVersion = false
+    private var savedLibrary = SavedLyricsLibrary()
+    private var savedSelectionID: String?
+    private var requestedTitle = ""
+    private var requestedArtist = ""
     private var anchor: TimeInterval = 0
     private var timer: Timer?
     private var activity: Activity<LyricsAttributes>?
@@ -52,6 +63,10 @@ final class LyricsModel: ObservableObject {
             self?.experimentStarted = nil
         }
         let defaults = UserDefaults.standard
+        if let data = defaults.data(forKey: "baena.library.v1"),
+           let stored = try? JSONDecoder().decode(SavedLyricsLibrary.self, from: data) {
+            savedLibrary = stored
+        }
         keepScreenAwake = defaults.object(forKey: "baena.keepScreenAwake") as? Bool ?? true
         if let text = defaults.string(forKey: "baena.lrc"), !LRC.parse(text).isEmpty {
             lrc = text
@@ -61,6 +76,40 @@ final class LyricsModel: ObservableObject {
             compensation = min(10, max(-10, defaults.double(forKey: "baena.compensation")))
             message = "Última letra restaurada. Inicie a música e a letra manualmente."
         }
+    }
+    private func persistLibrary() {
+        guard let data = try? JSONEncoder().encode(savedLibrary) else { return }
+        UserDefaults.standard.set(data, forKey: "baena.library.v1")
+    }
+    private func restoreSaved(title requestedTitle: String, artist requestedArtist: String) -> Bool {
+        guard let saved = savedLibrary.find(title: requestedTitle, artist: requestedArtist), !LRC.parse(saved.lrc).isEmpty else { return false }
+        savedSelectionID = nil
+        title = saved.title; artist = saved.artist; lrc = saved.lrc
+        apply()
+        compensation = saved.compensation
+        savedSelectionID = saved.id
+        usingSavedVersion = true
+        results = []
+        message = "Versão escolhida anteriormente restaurada. Inicie CarPlay quando ajustar o áudio."
+        return true
+    }
+    func chooseAnotherVersion() async {
+        guard !busy else { return }
+        let searchTitle = requestedTitle.isEmpty ? title : requestedTitle
+        let searchArtist = requestedArtist.isEmpty ? artist : requestedArtist
+        if let id = savedSelectionID { savedLibrary.remove(id: id); persistLibrary() }
+        savedSelectionID = nil; usingSavedVersion = false
+        pause(); endActivity(); lines = []; lrc = ""; position = 0
+        title = searchTitle; artist = searchArtist
+        await search(useSaved: false)
+    }
+    func startCarPlay() {
+        guard !lines.isEmpty else { message = "Carregue uma letra primeiro."; return }
+        startActivity()
+        guard activityOn else { return }
+        if !running { toggle() }
+        startBackgroundExperiment()
+        message = "Letra e atividade iniciadas. Confira abaixo se o iOS aceitou o segundo plano."
     }
     func receiveShortcutURL(_ url: URL) async {
         guard url.scheme?.lowercased() == "baenaletras", url.host?.lowercased() == "recognize" else { return }
@@ -72,6 +121,7 @@ final class LyricsModel: ObservableObject {
         }
         guard !busy else { message = "Já existe uma busca em andamento. Aguarde e tente novamente."; return }
         pause(); endActivity(); lines = []; lrc = ""; position = 0
+        savedSelectionID = nil; usingSavedVersion = false
         title = incomingTitle; artist = incomingArtist
         await search()
     }
@@ -108,8 +158,11 @@ final class LyricsModel: ObservableObject {
     var content: LyricsAttributes.ContentState {
         .init(current: String(current.prefix(300)), next: String(next.prefix(300)), status: activityStatus)
     }
-    func search() async {
+    func search(useSaved: Bool = true) async {
         guard !busy else { return }
+        requestedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        requestedArtist = artist.trimmingCharacters(in: .whitespacesAndNewlines)
+        if useSaved && restoreSaved(title: requestedTitle, artist: requestedArtist) { return }
         guard Date() >= retryAfter else { message = "Aguarde antes de repetir a busca."; return }
         guard !title.trimmingCharacters(in: .whitespaces).isEmpty, !artist.trimmingCharacters(in: .whitespaces).isEmpty else { message = "Preencha música e artista."; return }
         busy = true; results = []; message = "Buscando no LRCLIB…"
@@ -133,12 +186,21 @@ final class LyricsModel: ObservableObject {
         } catch { message = "Não foi possível buscar: \(error.localizedDescription)" }
     }
     func choose(_ track: Track) {
+        let lookupTitle = requestedTitle.isEmpty ? track.trackName : requestedTitle
+        let lookupArtist = requestedArtist.isEmpty ? track.artistName : requestedArtist
+        savedSelectionID = nil
         title = track.trackName; artist = track.artistName; lrc = track.syncedLyrics ?? ""
         apply(); results = []
+        guard !lines.isEmpty, (track.syncedLyrics?.utf8.count ?? 0) <= 200_000 else { return }
+        let key = SavedLyricsLibrary.key(title: lookupTitle, artist: lookupArtist)
+        savedLibrary.remember(SavedLyric(id: key, title: title, artist: artist, album: track.albumName,
+            duration: track.duration, lrc: lrc, compensation: compensation))
+        savedSelectionID = key; usingSavedVersion = true; persistLibrary()
     }
     func apply() {
         let parsed = LRC.parse(lrc)
         guard !parsed.isEmpty else { message = "Use uma letra LRC com tempos [00:05.00]."; return }
+        savedSelectionID = nil; usingSavedVersion = false
         pause(); endActivity(); lines = parsed; position = 0; compensation = 0
         saveTrack()
         message = "Letra pronta. Inicie o áudio e a letra manualmente."
@@ -221,6 +283,7 @@ final class LyricsModel: ObservableObject {
         } catch { message = "Falha ao iniciar atividade: \(error.localizedDescription)" }
     }
     func endActivity() {
+        if experimentStarted != nil || backgroundExperiment.active { stopBackgroundExperiment() }
         let existing = activity
         activity = nil; lastState = nil; activityOn = false
         if let existing { Task { await existing.end(nil, dismissalPolicy: .immediate) } }
