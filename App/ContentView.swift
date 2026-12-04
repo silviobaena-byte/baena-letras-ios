@@ -8,7 +8,7 @@ struct ContentView: View {
             ScrollView {
                 VStack(spacing: 20) {
                     if !clean {
-                        Text("Versão 0.6 · entrada pelo atalho · sincronização manual").font(.caption).foregroundStyle(.mint)
+                        Text("Versão 0.7 · início estimado pelo trecho").font(.caption).foregroundStyle(.mint)
                         TextField("Música", text: $model.title).textFieldStyle(.roundedBorder)
                         TextField("Artista", text: $model.artist).textFieldStyle(.roundedBorder)
                         Button(model.busy ? "Buscando…" : "Buscar letra no LRCLIB") { Task { await model.search() } }
@@ -32,6 +32,7 @@ struct ContentView: View {
                         Text(model.current).font(.largeTitle.bold()).multilineTextAlignment(.center).frame(minHeight: 130)
                         Text(model.next).foregroundStyle(.secondary).multilineTextAlignment(.center)
                     }.frame(maxWidth: .infinity).padding(24).background(.mint.opacity(0.08), in: RoundedRectangle(cornerRadius: 24))
+                    Text(model.synchronizationMessage).font(.caption).foregroundStyle(.mint).multilineTextAlignment(.center)
                     Text(model.clock).monospacedDigit()
                     HStack {
                         Button("−5 s") { model.seek(model.position - 5) }
@@ -46,7 +47,7 @@ struct ContentView: View {
                     Slider(value: $model.compensation, in: -10...10, step: 0.1).onChange(of: model.compensation) { _, _ in model.publish() }
                     if !clean {
                         Toggle("Iniciar CarPlay ao receber do atalho", isOn: $model.autoStartFromShortcut)
-                        Text("Com a opção ligada, a letra salva começa ao chegar pelo atalho. Em uma busca nova, começa após escolher a gravação. O relógio parte de zero; ajuste ao ponto da música no YouTube Music.")
+                        Text("Com a opção ligada, a letra salva começa ao chegar pelo atalho. Em uma busca nova, começa após escolher a gravação. Com trecho recebido, tenta estimar o ponto inicial. Sem correspondência única, ajuste o tempo manualmente.")
                             .font(.caption).foregroundStyle(.secondary)
                         Toggle("Manter tela acesa durante a letra", isOn: $model.keepScreenAwake)
                         Text("Impede o bloqueio automático enquanto a letra avança. Para bloquear, aguarde o aviso de segundo plano aceito pelo iOS.")

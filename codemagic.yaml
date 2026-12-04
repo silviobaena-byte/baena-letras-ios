@@ -21,6 +21,10 @@ workflows:
           set -euo pipefail
           swiftc Shared/LRC.swift Tests/main.swift -o /tmp/baena-parser-tests
           /tmp/baena-parser-tests
+          swiftc Shared/SavedLyricsLibrary.swift Tests/Cache/main.swift -o /tmp/baena-cache-tests
+          /tmp/baena-cache-tests
+          swiftc Shared/LRC.swift Shared/LyricSnippetMatcher.swift Tests/Sync/main.swift -o /tmp/baena-sync-tests
+          /tmp/baena-sync-tests
       - name: Compilar sem assinatura
         script: |
           set -euo pipefail
@@ -45,6 +49,10 @@ workflows:
           set -euo pipefail
           swiftc Shared/LRC.swift Tests/main.swift -o /tmp/baena-parser-tests
           /tmp/baena-parser-tests
+          swiftc Shared/SavedLyricsLibrary.swift Tests/Cache/main.swift -o /tmp/baena-cache-tests
+          /tmp/baena-cache-tests
+          swiftc Shared/LRC.swift Shared/LyricSnippetMatcher.swift Tests/Sync/main.swift -o /tmp/baena-sync-tests
+          /tmp/baena-sync-tests
       - name: Compilar para iPhone sem assinatura
         script: |
           set -euo pipefail

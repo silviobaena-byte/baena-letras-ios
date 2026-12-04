@@ -46,6 +46,9 @@ final class LyricsModel: ObservableObject {
         }
     }
     private var pendingShortcutStart = false
+    private var incomingSnippet: (text: String, receivedAt: TimeInterval)?
+    private var estimatedStart: (time: TimeInterval, receivedAt: TimeInterval)?
+    @Published var synchronizationMessage = "Posição manual. Envie um trecho pelo atalho para tentar estimar o início."
     @Published var activityOn = false
     @Published var backgroundMessage = "Experimental desativado. Atualizações com tela bloqueada não garantidas."
     private let backgroundExperiment = LyricsBackgroundExperiment.shared
@@ -94,7 +97,9 @@ final class LyricsModel: ObservableObject {
         savedSelectionID = nil
         title = saved.title; artist = saved.artist; lrc = saved.lrc
         let shouldStart = pendingShortcutStart
+        let snippet = incomingSnippet
         apply()
+        incomingSnippet = snippet
         pendingShortcutStart = shouldStart
         compensation = saved.compensation
         savedSelectionID = saved.id
@@ -105,9 +110,35 @@ final class LyricsModel: ObservableObject {
         return true
     }
     private func finishShortcutSelection() {
-        guard pendingShortcutStart else { return }
+        if let snippet = incomingSnippet {
+            incomingSnippet = nil
+            // A supplied passage that cannot locate a unique point must not auto-start at zero.
+            var located = false
+            switch LyricSnippetMatcher.match(snippet: snippet.text, lines: lines) {
+            case .matched(let time):
+                if let value = LyricSnippetMatcher.estimatedPosition(time: time, receivedAt: snippet.receivedAt,
+                    now: ProcessInfo.processInfo.systemUptime, limit: limit) {
+                    seek(value)
+                    estimatedStart = (time, snippet.receivedAt)
+                    located = true
+                    synchronizationMessage = "Início estimado pelo trecho reconhecido. Confira com a voz e refine a compensação."
+                } else {
+                    synchronizationMessage = "Trecho antigo ou fora da duração desta letra. Ajuste a posição manualmente."
+                }
+            case .ambiguous:
+                synchronizationMessage = "Trecho repetido na letra. Posição incerta; ajuste manualmente."
+            case .insufficient:
+                synchronizationMessage = snippet.text.isEmpty ? "Atalho sem trecho: posição manual." : "Trecho curto ou inválido. Ajuste a posição manualmente."
+            case .notFound:
+                synchronizationMessage = "Trecho não encontrado nesta versão da letra. Ajuste manualmente ou escolha outra gravação."
+            }
+            if !located && !snippet.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                pendingShortcutStart = false
+            }
+        }
+        let shouldStart = pendingShortcutStart
         pendingShortcutStart = false
-        if autoStartFromShortcut { startCarPlay() }
+        if shouldStart && autoStartFromShortcut { startCarPlay() }
     }
     func chooseAnotherVersion() async {
         guard !busy else { return }
@@ -121,6 +152,16 @@ final class LyricsModel: ObservableObject {
     }
     func startCarPlay() {
         guard !lines.isEmpty else { message = "Carregue uma letra primeiro."; return }
+        if let estimate = estimatedStart {
+            estimatedStart = nil
+            if let value = LyricSnippetMatcher.estimatedPosition(time: estimate.time, receivedAt: estimate.receivedAt,
+                now: ProcessInfo.processInfo.systemUptime, limit: limit) {
+                seek(value)
+            } else {
+                seek(0)
+                synchronizationMessage = "Estimativa expirou. Ajuste a posição atual manualmente."
+            }
+        }
         startActivity()
         guard activityOn else { return }
         if !running { toggle() }
@@ -139,6 +180,11 @@ final class LyricsModel: ObservableObject {
         pause(); endActivity(); lines = []; lrc = ""; position = 0
         savedSelectionID = nil; usingSavedVersion = false
         title = incomingTitle; artist = incomingArtist
+        let snippet = components.queryItems?.first(where: { $0.name == "snippet" })?.value ?? ""
+        let trimmedSnippet = snippet.trimmingCharacters(in: .whitespacesAndNewlines)
+        incomingSnippet = (String(trimmedSnippet.prefix(8_001)), ProcessInfo.processInfo.systemUptime)
+        estimatedStart = nil
+        synchronizationMessage = trimmedSnippet.isEmpty ? "Atalho sem trecho: posição manual." : "Comparando trecho reconhecido com a letra…"
         await search(fromShortcut: true)
     }
     func startBackgroundExperiment() {
@@ -177,6 +223,10 @@ final class LyricsModel: ObservableObject {
     func search(useSaved: Bool = true, fromShortcut: Bool = false) async {
         guard !busy else { return }
         pendingShortcutStart = fromShortcut && autoStartFromShortcut
+        if !fromShortcut {
+            incomingSnippet = nil; estimatedStart = nil
+            synchronizationMessage = "Busca manual: ajuste a posição ao áudio."
+        }
         requestedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         requestedArtist = artist.trimmingCharacters(in: .whitespacesAndNewlines)
         if useSaved && restoreSaved(title: requestedTitle, artist: requestedArtist) { return }
@@ -185,13 +235,17 @@ final class LyricsModel: ObservableObject {
         busy = true; results = []; message = "Buscando no LRCLIB…"
         defer {
             busy = false
-            if results.isEmpty { pendingShortcutStart = false }
+            if results.isEmpty {
+                pendingShortcutStart = false
+                incomingSnippet = nil
+                synchronizationMessage = "Busca sem letra selecionada. Nenhuma estimativa aplicada."
+            }
         }
         var components = URLComponents(string: "https://lrclib.net/api/search")!
         components.queryItems = [.init(name: "track_name", value: title), .init(name: "artist_name", value: artist)]
         var request = URLRequest(url: components.url!)
         request.timeoutInterval = 20
-        request.setValue("BaenaLetras/0.6 (local prototype)", forHTTPHeaderField: "Lrclib-Client")
+        request.setValue("BaenaLetras/0.7 (local prototype)", forHTTPHeaderField: "Lrclib-Client")
         do {
             let (data, response) = try await URLSession.shared.data(for: request)
             guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
@@ -208,6 +262,7 @@ final class LyricsModel: ObservableObject {
     func choose(_ track: Track) {
         guard !LRC.parse(track.syncedLyrics ?? "").isEmpty else {
             pendingShortcutStart = false
+            incomingSnippet = nil
             message = "Esta versão não tem tempos válidos. Escolha outra gravação."
             return
         }
@@ -216,7 +271,9 @@ final class LyricsModel: ObservableObject {
         savedSelectionID = nil
         title = track.trackName; artist = track.artistName; lrc = track.syncedLyrics ?? ""
         let shouldStart = pendingShortcutStart
+        let snippet = incomingSnippet
         apply(); results = []
+        incomingSnippet = snippet
         pendingShortcutStart = shouldStart
         defer { finishShortcutSelection() }
         guard !lines.isEmpty, (track.syncedLyrics?.utf8.count ?? 0) <= 200_000 else { return }
@@ -227,6 +284,8 @@ final class LyricsModel: ObservableObject {
     }
     func apply() {
         pendingShortcutStart = false
+        incomingSnippet = nil; estimatedStart = nil
+        synchronizationMessage = "Posição manual. Envie um trecho pelo atalho para tentar estimar o início."
         let parsed = LRC.parse(lrc)
         guard !parsed.isEmpty else { message = "Use uma letra LRC com tempos [00:05.00]."; return }
         savedSelectionID = nil; usingSavedVersion = false
@@ -291,6 +350,7 @@ final class LyricsModel: ObservableObject {
         publish()
     }
     func seek(_ value: Double) {
+        estimatedStart = nil
         position = max(0, min(limit, value)); anchor = ProcessInfo.processInfo.systemUptime - position; publish()
     }
     func publish() {
