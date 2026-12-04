@@ -8,7 +8,7 @@ struct ContentView: View {
             ScrollView {
                 VStack(spacing: 20) {
                     if !clean {
-                        Text("Versão 0.7 · início estimado pelo trecho").font(.caption).foregroundStyle(.mint)
+                        Text("Versão 0.8 · widget Letras no CarPlay").font(.caption).foregroundStyle(.mint)
                         TextField("Música", text: $model.title).textFieldStyle(.roundedBorder)
                         TextField("Artista", text: $model.artist).textFieldStyle(.roundedBorder)
                         Button(model.busy ? "Buscando…" : "Buscar letra no LRCLIB") { Task { await model.search() } }
@@ -46,6 +46,12 @@ struct ContentView: View {
                     Text("Compensação: \(model.compensation, specifier: "%.1f") s")
                     Slider(value: $model.compensation, in: -10...10, step: 0.1).onChange(of: model.compensation) { _, _ in model.publish() }
                     if !clean {
+                        DisclosureGroup("Widget Letras no CarPlay") {
+                            Text("No iPhone: Ajustes → Geral → CarPlay → seu carro → Widgets. Adicione Baena Letras. Na central, deslize até a área de widgets e toque em Letras para iniciar ou retomar a letra já carregada.")
+                                .font(.caption).foregroundStyle(.secondary)
+                            Text("Os botões controlam somente a letra. Não abrem o YouTube Music nem reconhecem uma nova música. A execução com tela bloqueada depende do aceite do iOS.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
                         Toggle("Iniciar CarPlay ao receber do atalho", isOn: $model.autoStartFromShortcut)
                         Text("Com a opção ligada, a letra salva começa ao chegar pelo atalho. Em uma busca nova, começa após escolher a gravação. Com trecho recebido, tenta estimar o ponto inicial. Sem correspondência única, ajuste o tempo manualmente.")
                             .font(.caption).foregroundStyle(.secondary)

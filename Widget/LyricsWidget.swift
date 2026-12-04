@@ -62,5 +62,8 @@ struct LyricsActivityView: View {
 
 @main
 struct BaenaLyricsBundle: WidgetBundle {
-    var body: some Widget { LyricsLiveActivity() }
+    var body: some Widget {
+        LyricsLiveActivity()
+        LyricsControlWidget()
+    }
 }

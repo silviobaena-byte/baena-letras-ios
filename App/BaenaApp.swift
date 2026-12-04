@@ -2,7 +2,7 @@ import SwiftUI
 
 @main
 struct BaenaApp: App {
-    @StateObject private var model = LyricsModel()
+    @StateObject private var model = LyricsModel.shared
     @Environment(\.scenePhase) private var phase
     var body: some Scene {
         WindowGroup {

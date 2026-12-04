@@ -15,6 +15,7 @@ struct Track: Decodable, Identifiable {
 
 @MainActor
 final class LyricsModel: ObservableObject {
+    static let shared = LyricsModel()
     @Published var title = "It's My Turn"
     @Published var artist = "Diana Ross"
     @Published var results: [Track] = []
@@ -66,7 +67,7 @@ final class LyricsModel: ObservableObject {
     private var lastState: LyricsAttributes.ContentState?
     private var retryAfter = Date.distantPast
     private var activityStatus = "Pausada · controle manual"
-    init() {
+    private init() {
         backgroundExperiment.onState = { [weak self] text in self?.backgroundMessage = text }
         backgroundExperiment.onStop = { [weak self] in
             self?.pause()
@@ -149,6 +150,22 @@ final class LyricsModel: ObservableObject {
         pause(); endActivity(); lines = []; lrc = ""; position = 0
         title = searchTitle; artist = searchArtist
         await search(useSaved: false)
+    }
+    func controlFromWidget(_ action: LyricsWidgetAction) throws {
+        guard !busy else { throw LyricsWidgetError.busy }
+        guard !lines.isEmpty else { throw LyricsWidgetError.noLyrics }
+        guard action == .show || activityOn else { throw LyricsWidgetError.noActivity }
+        switch action {
+        case .show:
+            startCarPlay()
+            guard activityOn else { throw LyricsWidgetError.startFailed(message) }
+        case .pause:
+            pause()
+        case .back:
+            seek(position - 5)
+        case .forward:
+            seek(position + 5)
+        }
     }
     func startCarPlay() {
         guard !lines.isEmpty else { message = "Carregue uma letra primeiro."; return }
@@ -245,7 +262,7 @@ final class LyricsModel: ObservableObject {
         components.queryItems = [.init(name: "track_name", value: title), .init(name: "artist_name", value: artist)]
         var request = URLRequest(url: components.url!)
         request.timeoutInterval = 20
-        request.setValue("BaenaLetras/0.7 (local prototype)", forHTTPHeaderField: "Lrclib-Client")
+        request.setValue("BaenaLetras/0.8 (local prototype)", forHTTPHeaderField: "Lrclib-Client")
         do {
             let (data, response) = try await URLSession.shared.data(for: request)
             guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
